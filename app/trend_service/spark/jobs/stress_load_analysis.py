@@ -37,15 +37,7 @@ window_df = df.groupBy(
     F.flatten(F.collect_list('eda')).alias('w_eda'),
     F.array_sort(F.flatten(F.collect_list('ibi'))).alias('w_ibi')
 ) \
-.filter(F.size('w_ibi') > 2) \
-.withColumn(
-    'w_ibi',
-    F.zip_with(
-        F.slice(F.col('w_ibi'), 2, F.size(F.col('w_ibi')) - 1),
-        F.slice(F.col('w_ibi'), 1, F.size(F.col('w_ibi')) - 1),
-        lambda x, y: x - y
-    )
-) \
+.filter(F.size('w_ibi') > 1) \
 .withColumn(
     "w_ibi_diffs",
     F.zip_with(
@@ -67,10 +59,11 @@ window_df = df.groupBy(
         lambda acc, e: acc + (e / F.size('w_eda'))
     )).alias('w_mean_eda'),
 
-    F.element_at(
-        F.array_sort(F.col('w_ibi')),
-        (F.size(F.col("w_ibi")) / 2).cast("int") + 1
-    ).alias('w_median_ibi'),
+    (F.aggregate(
+        F.col('w_ibi'),
+        F.lit(0.0),
+        lambda acc, e: acc + (e / F.size('w_ibi'))
+    )).alias('w_mean_ibi'),
 
     F.sqrt(
         F.aggregate(
@@ -90,24 +83,32 @@ window_stat_df = window_df \
     F.col('patient_id'),
     F.col('window_start'),
     F.col("w_mean_eda"),
-    F.col("w_median_ibi"),
+    F.col("w_mean_ibi"),
     F.col("w_hrv_rmssd"),
 
     F.avg("w_mean_eda").over(patient_window).alias("mean_eda"),
     F.stddev_samp("w_mean_eda").over(patient_window).alias("std_eda"),
 
-    F.percentile_approx("w_median_ibi", 0.5).over(patient_window).alias( "median_ibi"),
-    F.stddev_samp("w_median_ibi").over(patient_window).alias("std_ibi"),
+    F.avg("w_mean_ibi").over(patient_window).alias("mean_ibi"),
+    F.stddev_samp("w_mean_ibi").over(patient_window).alias("std_ibi"),
 
     F.avg("w_hrv_rmssd").over(patient_window).alias("mean_hrv"),
-    F.stddev_samp("w_hrv_rmssd").over(patient_window).alias("std_hrv"),
+    F.stddev_samp("w_hrv_rmssd").over(patient_window).alias("std_hrv")
 )
 
+window_stat_df = window_stat_df.select(
+    '*',
+    ((F.col('w_mean_eda') - F.col('mean_eda')) / (F.col('std_eda') + 1e-5)).alias('z_eda'),
+    ((F.col('w_mean_ibi') - F.col('mean_ibi')) / (F.col('std_ibi') + 1e-5)).alias('z_ibi'),
+    ((F.col('w_hrv_rmssd') - F.col('mean_hrv')) / (F.col('std_hrv') + 1e-5)).alias('z_hrv')
+)
+
+THRESHOLD = 1.5
 week_df = window_stat_df.groupBy(
     F.col('patient_id'),
     F.col('mean_eda'),
     F.col('std_eda'),
-    F.col('median_ibi'),
+    F.col('mean_ibi'),
     F.col('std_ibi'),
     F.col('mean_hrv'),
     F.col('std_hrv'),
@@ -118,28 +119,23 @@ week_df = window_stat_df.groupBy(
     )
 ) \
 .agg(
-    F.sum(
-        F.when(F.col('w_mean_eda') > 2*F.col('std_eda'), F.col('w_mean_eda'))
-    ).alias('auc_eda'),
+    # F.sum(
+    #     F.when(F.col('z_eda') > THRESHOLD, F.col('w_mean_eda'))
+    # ).alias('auc_eda'),
+    #
+    # F.sum(
+    #     F.when(F.col('z_ibi') < -THRESHOLD , F.col('w_mean_ibi'))
+    # ).alias('auc_ibi'),
 
-    F.sum(
-        F.when(F.col('w_median_ibi') > 2*F.col('std_ibi'), F.col('w_median_ibi'))
-    ).alias('auc_ibi'),
-
-    F.sum(
-        F.when(F.col('w_hrv_rmssd') > 2*F.col('std_hrv'), F.col('w_hrv_rmssd'))
-    ).alias('auc_hrv'),
+    F.avg(F.col('w_mean_eda')).alias('auc_eda'),
+    F.avg(F.col('w_mean_ibi')).alias('auc_ibi'),
+    F.avg(F.col('w_hrv_rmssd')).alias('auc_hrv'),
 ) \
 .withColumn('window_start', F.col('window.start'))
 
-window_spec = Window.partitionBy('patient_id').orderBy('window_start')
+week_df.show()
+
 result_df = week_df \
-.select(
-    F.col('*'),
-    F.lag('auc_eda', 1).over(window_spec).alias('prev_auc_eda'),
-    F.lag('auc_ibi', 1).over(window_spec).alias('prev_auc_ibi'),
-    F.lag('auc_hrv', 1).over(window_spec).alias('prev_auc_hrv'),
-) \
 .select(
     F.col('patient_id'),
     F.col('window_start'),

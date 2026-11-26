@@ -41,72 +41,36 @@ function shortDate(value) {
         : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function renderAns(rows) {
-    rows.sort((a, b) => String(a.week_start).localeCompare(String(b.week_start)));
-    Plotly.react("ansChart", [{
-        x: rows.map(row => shortDate(row.week_start)),
-        y: rows.map(row => numeric(row.dysregulation_ratio) * 100),
-        type: "bar",
-        marker: { color: "#2b6f76", line: { width: 0 } },
-        hovertemplate: "%{x}<br>%{y:.1f}% dysregulated<extra></extra>"
-    }, {
-        x: rows.map(row => shortDate(row.week_start)),
-        y: rows.map(row => numeric(row.weekly_dysregulation_severity)),
-        type: "scatter",
-        mode: "lines+markers",
-        yaxis: "y2",
-        line: { color: "#a3486b", width: 2 },
-        marker: { color: "#ffffff", line: { color: "#a3486b", width: 2 }, size: 7 },
-        hovertemplate: "%{x}<br>Severity %{y:.2f}<extra></extra>"
-    }], {
-        ...baseLayout,
-        margin: { l: 68, r: 82, t: 38, b: 55 },
-        bargap: 0.48,
-        yaxis: { title: "Dysregulated (%)", rangemode: "tozero", ticksuffix: "%", gridcolor: "#eceef0" },
-        yaxis2: {
-            title: { text: "Severity", standoff: 14 },
-            overlaying: "y",
-            side: "right",
-            showgrid: false,
-            rangemode: "tozero",
-            automargin: true
-        },
-        legend: { orientation: "h", x: 0, y: 1.12 },
-        annotations: rows.length ? [] : [{
-            text: "No ANS observations",
-            showarrow: false,
-            x: 0.5,
-            y: 0.5,
-            xref: "paper",
-            yref: "paper"
-        }]
-    }, plotConfig);
-
-    document.getElementById("weeks-observed").textContent = rows.length || "--";
-    const latest = rows[rows.length - 1];
-    document.getElementById("latest-ans").textContent = latest
-        ? `${(numeric(latest.dysregulation_ratio) * 100).toFixed(1)}%`
-        : "--";
-}
-
 function renderStressLoad(rows) {
     rows.sort((a, b) => String(a.window_start).localeCompare(String(b.window_start)));
     const signals = [
         { id: "eda", name: "EDA AUC", field: "auc_eda", color: "#2b6f76" },
-        { id: "ibi", name: "IBI AUC", field: "auc_ibi", color: "#a9720d" },
-        { id: "hrv", name: "HRV AUC", field: "auc_hrv", color: "#a3486b" }
+        { id: "ibi", name: "IBI AUC", field: "auc_ibi", color: "#a9720d" }
     ];
-    const hasAucFields = rows.length > 0 && signals.every(signal =>
-        Object.prototype.hasOwnProperty.call(rows[0], signal.field)
+    const signal = signals.find(item => item.id === activeSignal) || signals[0];
+    renderAucChart("loadChart", rows, signal);
+}
+
+function renderHrv(rows) {
+    renderAucChart("hrvChart", rows, {
+        name: "HRV AUC",
+        field: "auc_hrv",
+        color: "#a3486b"
+    });
+}
+
+function renderAucChart(chartId, rows, signal) {
+    const hasField = rows.length > 0 && rows.every(row =>
+        Object.prototype.hasOwnProperty.call(row, signal.field)
     );
 
-    if (!hasAucFields) {
-        Plotly.react("loadChart", [], {
+    if (!rows.length || !hasField) {
+        Plotly.react(chartId, [], {
             ...baseLayout,
             annotations: [{
                 text: rows.length
-                    ? "AUC output fields unavailable; rerun the updated stress-load analysis"
-                    : "No weekly stress-load observations",
+                    ? `${signal.name} unavailable; rerun the updated stress-load analysis`
+                    : "No stress-load observations",
                 showarrow: false,
                 x: 0.5,
                 y: 0.5,
@@ -117,8 +81,7 @@ function renderStressLoad(rows) {
         return;
     }
 
-    const signal = signals.find(item => item.id === activeSignal) || signals[0];
-    Plotly.react("loadChart", [{
+    Plotly.react(chartId, [{
         x: rows.map(row => row.window_start),
         y: rows.map(row => numeric(row[signal.field])),
         type: "scatter",
@@ -139,20 +102,10 @@ function renderStressLoad(rows) {
         xaxis: {
             type: "date",
             tickformat: "%b %d",
-            title: "Week",
+            title: "Two-day period",
             gridcolor: "#eceef0"
         },
     }, plotConfig);
-}
-
-function activateSignal(signalId) {
-    activeSignal = signalId;
-    document.querySelectorAll(".signal-tab").forEach(tab => {
-        const active = tab.dataset.signal === signalId;
-        tab.classList.toggle("active", active);
-        tab.setAttribute("aria-selected", String(active));
-    });
-    renderStressLoad(stressLoadRows);
 }
 
 function renderRecovery(rows) {
@@ -226,20 +179,29 @@ function renderRecovery(rows) {
         `${Number.isInteger(median) ? median : median.toFixed(1)} windows`;
 }
 
+function activateSignal(signalId) {
+    activeSignal = signalId;
+    document.querySelectorAll(".signal-tab").forEach(tab => {
+        const active = tab.dataset.signal === signalId;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", String(active));
+    });
+    renderStressLoad(stressLoadRows);
+}
+
 async function loadPatient(patientId) {
     if (!patientId) return;
     document.getElementById("selected-patient").textContent = patientId;
     selector.value = patientId;
 
     try {
-        const [ans, load, recovery] = await Promise.all([
-            fetchJson(`http://localhost:8002/specialist-analysis/ans?patient_id=${encodeURIComponent(patientId)}`),
+        const [load, recovery] = await Promise.all([
             fetchJson(`http://localhost:8002/specialist-analysis/stress_load?patient_id=${encodeURIComponent(patientId)}`),
             fetchJson(`http://localhost:8002/specialist-analysis/recovery_speed?patient_id=${encodeURIComponent(patientId)}`)
         ]);
-        renderAns(ans);
         stressLoadRows = load;
         renderStressLoad(stressLoadRows);
+        renderHrv(stressLoadRows);
         renderRecovery(recovery);
     } catch (error) {
         console.error("Could not load specialist analysis", error);
@@ -269,9 +231,11 @@ async function loadPatients() {
 }
 
 selector.addEventListener("change", event => loadPatient(event.target.value));
+
 document.querySelectorAll(".signal-tab").forEach(tab => {
     tab.addEventListener("click", () => activateSignal(tab.dataset.signal));
 });
+
 document.querySelectorAll(".section-link").forEach(button => {
     button.addEventListener("click", () => {
         document.querySelectorAll(".section-link").forEach(item => item.classList.remove("active"));

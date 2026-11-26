@@ -293,7 +293,8 @@ header h2 {
 }
 
 .chart { height: 330px; }
-.load-panel .chart { height: 390px; }
+.load-panel .chart,
+.hrv-panel .chart { height: 390px; }
 .recovery-panel .chart { height: 300px; }
 
 @media (max-width: 980px) {

@@ -9,7 +9,6 @@ client = None
 class Analysis(Enum):
     RECOVERY_SPEED = 'recovery_speed'
     STRESS_LOAD = 'stress_load'
-    ANS = 'ans'
 
 def connect_hdfs():
     global client
