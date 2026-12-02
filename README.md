@@ -17,7 +17,9 @@ Make sure Docker Engine or Docker Desktop is running. Build the Docker Compose i
 
 Download ADARP Dataset, put them in ./clusters/iot-devices/
 
-Change the Mounted Volumes according to the Path of Dataset.
+Before starting the IoT devices, make sure each `iot-*` directory has its assigned dataset folder available at `data/Part ...`. These paths must match the host paths in `clusters/iot-devices/docker-compose.yml` (for example, `./iot-1/data/Part 101C`).
+
+Change the mounted volumes according to the path of the dataset.
 
 ### EMQX cluster
 
